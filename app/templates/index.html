@@ -39,11 +39,38 @@
   </div>
 </section>
 
+<section class="panel" id="reschedule">
+  <h2>热点瓦片到期错峰调期</h2>
+  <div class="small-muted" style="margin-bottom:12px">
+    在下方“瓦片明细”勾选<strong>当前已缓存且带到期时间</strong>的瓦片，填写每分钟到期数量上限与每块最多可提前分钟数，一次应用。
+    新到期时刻只能是生效时尚未到来的 UTC 整分钟；以 Redis 中的实际到期时刻为准——<strong>只能提前、不能推迟</strong>，且提前不超过所填分钟数；
+    每分钟上限只计本批瓦片。排不开或生效前任一瓦片被改写 / 失效 / 另行调期 / 自然过期时，整批不改并说明原因。
+  </div>
+  <form id="reschedule-form" method="post" action="{{ url_for('panel.reschedule_expiries') }}" class="reschedule-form">
+    <div id="reschedule-selection"><!-- hidden checkboxes mirrored from the table --></div>
+    <label class="rs-field">
+      <span>每分钟到期数量上限（块）</span>
+      <input name="per_minute_cap" type="number" min="1" max="10000" required
+             placeholder="例如 3">
+    </label>
+    <label class="rs-field">
+      <span>每块最多提前（分钟）</span>
+      <input name="max_advance_minutes" type="number" min="0" max="43200" required
+             placeholder="例如 10">
+    </label>
+    <button class="btn primary" type="submit">应用错峰调期</button>
+    <span class="small-muted">
+      已选 <strong id="rs-selected-count">0</strong> 块；提交时会在 Redis 内原子复核，冲突则整批取消。
+    </span>
+  </form>
+</section>
+
 <section class="panel">
   <h2>瓦片明细</h2>
   <table>
     <thead>
       <tr>
+        <th style="width:38px">选</th>
         <th>瓦片编号</th>
         <th>源站路径（快照）</th>
         <th>原到期时刻</th>
@@ -57,7 +84,16 @@
       {% for row in rows %}
         {% set tile = row.tile %}
         {% set state = row.state %}
+        {% set can_reschedule = state and state.cached and state.ttl >= 0 and state.expires_at and state.expires_at > now %}
         <tr id="tile-{{ tile.tile_id }}">
+          <td>
+            {% if can_reschedule %}
+              <input type="checkbox" class="tile-check" value="{{ tile.tile_id }}"
+                     data-tile-id="{{ tile.tile_id }}">
+            {% else %}
+              <span class="small-muted" title="仅当前已缓存且带未来到期时间的瓦片可调期">—</span>
+            {% endif %}
+          </td>
           <td class="tile-id">{{ tile.tile_id }}</td>
           <td class="path">{{ tile.source_path }}</td>
           <td class="ttl">{{ tile.original_expiry_iso }}
@@ -131,4 +167,41 @@
   </div>
 </section>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var form = document.getElementById('reschedule-form');
+  var holder = document.getElementById('reschedule-selection');
+  var counter = document.getElementById('rs-selected-count');
+  var checks = Array.prototype.slice.call(document.querySelectorAll('.tile-check'));
+
+  function syncSelection() {
+    holder.innerHTML = '';
+    var count = 0;
+    checks.forEach(function (box) {
+      if (box.checked) {
+        var hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        hidden.name = 'tile_ids';
+        hidden.value = box.getAttribute('data-tile-id');
+        holder.appendChild(hidden);
+        count += 1;
+      }
+    });
+    counter.textContent = String(count);
+  }
+
+  checks.forEach(function (box) { box.addEventListener('change', syncSelection); });
+  form.addEventListener('submit', function (event) {
+    syncSelection();
+    if (!holder.querySelectorAll('input').length) {
+      event.preventDefault();
+      window.alert('请先在瓦片明细中勾选至少一块带到期时间的缓存瓦片。');
+    }
+  });
+  syncSelection();
+})();
+</script>
 {% endblock %}

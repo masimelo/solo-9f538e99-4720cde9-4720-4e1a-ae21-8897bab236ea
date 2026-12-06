@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}错峰调期结果 · {{ outcome.batch_id }}{% endblock %}
+{% block content %}
+<h1>热点瓦片到期错峰调期</h1>
+<div class="sub">批次 <span class="tile-id">{{ outcome.batch_id }}</span> · UTC 判定时刻 {{ now|utc }}</div>
+
+<section class="panel" style="margin-top:16px">
+  <div class="snapshot-meta">
+    <div class="meta-item">
+      <label>结果</label>
+      <div class="v">
+        {% if outcome.applied %}
+          <span class="badge ok">已应用</span>
+        {% else %}
+          <span class="badge danger">整批未改</span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="meta-item"><label>每分钟上限</label><div class="v">{{ outcome.per_minute_cap }} 块</div></div>
+    <div class="meta-item"><label>每块最多提前</label><div class="v">{{ outcome.max_advance_minutes }} 分钟</div></div>
+    <div class="meta-item"><label>勾选瓦片</label><div class="v">{{ outcome.selected_ids|length }} 块</div></div>
+  </div>
+  <div style="margin-top:12px" class="path">
+    {% if outcome.applied %}
+      <span class="badge ok">{{ outcome.message }}</span>
+    {% else %}
+      <div class="error-box">{{ outcome.message }}</div>
+    {% endif %}
+  </div>
+  <div style="margin-top:12px">
+    <a class="btn small" href="{{ url_for('panel.index') }}#reschedule">← 返回瓦片面板</a>
+    <a class="btn small" href="{{ url_for('panel.runs') }}">预热记录</a>
+  </div>
+</section>
+
+{% if outcome.failure == 'infeasible' and outcome.blocked %}
+<section class="panel">
+  <h2>排不开的瓦片（整批未改）</h2>
+  <table>
+    <thead><tr><th>瓦片编号</th><th>原因</th></tr></thead>
+    <tbody>
+    {% for item in outcome.blocked %}
+      <tr>
+        <td class="tile-id">{{ item.tile_id }}</td>
+        <td class="detail">{{ item.reason }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="small-muted" style="margin-top:10px">
+    可放宽每分钟上限或增大允许提前分钟数后重试；任何已勾选瓦片都未被修改。
+  </div>
+</section>
+{% endif %}
+
+{% if outcome.failure == 'conflict' and outcome.conflicts %}
+<section class="panel">
+  <h2>冲突瓦片（整批取消，Redis 未改）</h2>
+  <table>
+    <thead><tr><th>瓦片编号</th><th>冲突类型</th></tr></thead>
+    <tbody>
+    {% for conflict in outcome.conflicts %}
+      <tr>
+        <td class="tile-id">{{ conflict.tile_id }}</td>
+        <td class="detail changed">{{ conflict.reason_label }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="small-muted" style="margin-top:10px">
+    计划生成到生效之间，上述瓦片被页面写入、失效、另行调期或自然过期。请刷新面板确认现状后重新勾选提交。
+  </div>
+</section>
+{% endif %}
+
+{% if outcome.applied and outcome.plans %}
+<section class="panel">
+  <h2>逐块调整明细</h2>
+  <div class="summary" style="margin:0 0 12px">
+    <span class="chip ok">提前到更早分钟 <strong>{{ outcome.moved|length }}</strong> 块</span>
+    <span class="chip">仅本分钟整点对齐 <strong>{{ outcome.unchanged|length }}</strong> 块</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>瓦片编号</th>
+        <th>调整前到期时刻（Redis 实际）</th>
+        <th>调整后到期时刻（UTC 整分钟）</th>
+        <th>提前</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for plan in outcome.plans %}
+      <tr>
+        <td class="tile-id">
+          <a href="{{ url_for('panel.index') }}#tile-{{ plan.tile_id }}">{{ plan.tile_id }}</a>
+        </td>
+        <td class="ttl">{{ plan.old_expires_at_iso }}</td>
+        <td class="ttl">
+          {{ plan.new_expires_at_iso }}
+          {% if not plan.moved_to_earlier_minute %}
+            <span class="badge muted">同分钟对齐</span>
+          {% endif %}
+        </td>
+        <td class="ttl">
+          {% if plan.moved_to_earlier_minute %}
+            {{ plan.advance_seconds // 60 }} 分 {{ plan.advance_seconds % 60 }} 秒
+          {% else %}
+            <span class="small-muted">仅对齐到本分钟整点</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="small-muted" style="margin-top:10px">
+    每分钟新到期数量均不超过 {{ outcome.per_minute_cap }} 块（仅计本批）；所有新时刻均为生效时尚未到来的 UTC 整分钟，且不晚于调整前的实际到期时刻。
+  </div>
+</section>
+{% endif %}
+{% endblock %}

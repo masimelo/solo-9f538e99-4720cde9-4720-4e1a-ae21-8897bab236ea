@@ -45,6 +45,16 @@ LAST_ACTION_LABELS = {
     "write": "页面写入新路径",
     "invalidate": "页面失效",
     "prewarm": "快照预热",
+    "reschedule": "到期时刻调期",
+}
+
+RESCHEDULE_CONFLICT_LABELS = {
+    "missing": "瓦片已不存在（被失效、淘汰或自然过期）",
+    "persisted": "瓦片已被改写为无到期时间的键",
+    "expiry_changed": "实际到期时刻已被改写或另行调期",
+    "already_expired": "生效前已自然过期",
+    "target_passed": "目标整分钟在生效时已经过去",
+    "generation_changed": "瓦片在计划生成后被改写、失效或另行调期",
 }
 
 RUN_STATUS_LABELS = {
@@ -137,6 +147,79 @@ end
 return 0
 """
 
+RESCHEDULE_LUA = """
+-- Atomic whole-batch expiry reschedule. All checks pass for every tile
+-- before any tile is touched; otherwise Redis performs no writes at all.
+--
+-- KEYS: interleaved tile key / metadata key pairs, tile keys first half.
+-- ARGV: [1] now-ms, [2] batch id, then per tile (3 args each):
+--   expected generation, expected pexpiretime-ms, new pexpireat-ms
+local half = #KEYS / 2
+local now_ms = tonumber(ARGV[1])
+local batch_id = ARGV[2]
+local conflicts = {}
+for i = 1, half do
+  local tile_key = KEYS[i]
+  local meta_key = KEYS[half + i]
+  local base = 3 + (i - 1) * 3
+  local expected_gen = tonumber(ARGV[base])
+  local expected_expiry_ms = tonumber(ARGV[base + 1])
+  local new_expiry_ms = tonumber(ARGV[base + 2])
+
+  local pttl = redis.call('PTTL', tile_key)
+  if pttl < 0 then
+    -- -2: key gone (invalidated / evicted / naturally expired),
+    -- -1: key exists without an expiry (rewritten to a persistent value).
+    conflicts[#conflicts + 1] = {
+      KEYS[i], pttl == -1 and 'persisted' or 'missing', '', ''}
+  else
+    local actual_ms = redis.call('PEXPIRETIME', tile_key)
+    if actual_ms ~= expected_expiry_ms then
+      conflicts[#conflicts + 1] = {
+        KEYS[i], 'expiry_changed', tostring(actual_ms), ''}
+    elseif actual_ms <= now_ms then
+      conflicts[#conflicts + 1] = {
+        KEYS[i], 'already_expired', tostring(actual_ms), ''}
+    elseif new_expiry_ms <= now_ms then
+      conflicts[#conflicts + 1] = {
+        KEYS[i], 'target_passed', tostring(new_expiry_ms), ''}
+    else
+      local gen = tonumber(redis.call('HGET', meta_key, 'generation') or '0')
+      if gen ~= expected_gen then
+        conflicts[#conflicts + 1] = {
+          KEYS[i], 'generation_changed', tostring(gen), ''}
+      end
+    end
+  end
+end
+
+if #conflicts > 0 then
+  local flat = {'conflict', tostring(#conflicts)}
+  for i = 1, #conflicts do
+    flat[#flat + 1] = conflicts[i][1]
+    flat[#flat + 1] = conflicts[i][2]
+    flat[#flat + 1] = conflicts[i][3]
+  end
+  return flat
+end
+
+for i = 1, half do
+  local tile_key = KEYS[i]
+  local meta_key = KEYS[half + i]
+  local base = 3 + (i - 1) * 3
+  local new_expiry_ms = tonumber(ARGV[base + 2])
+  local new_expiry_s = math.floor(new_expiry_ms / 1000)
+  redis.call('PEXPIREAT', tile_key, new_expiry_ms)
+  redis.call('HINCRBY', meta_key, 'generation', 1)
+  redis.call('HSET', meta_key,
+    'last_action', 'reschedule',
+    'last_action_at', tostring(math.floor(now_ms / 1000)),
+    'expires_at', tostring(new_expiry_s),
+    'reschedule_batch', batch_id)
+end
+return {'ok', tostring(half)}
+"""
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -226,6 +309,36 @@ class PrewarmOutcome:
     existing_path: str | None = None
 
 
+@dataclass(frozen=True)
+class RescheduleBaseline:
+    """Pre-apply truth about one selected tile, read straight from Redis."""
+
+    tile_id: str
+    has_ttl: bool
+    pexpire_ms: int | None
+    generation: int
+
+
+@dataclass(frozen=True)
+class RescheduleAssignment:
+    tile_id: str
+    new_expires_at: int  # UTC whole minute, seconds
+
+
+@dataclass(frozen=True)
+class RescheduleConflict:
+    tile_id: str
+    reason: str
+    reason_label: str
+    actual_expires_at: int | None = None
+
+
+@dataclass(frozen=True)
+class RescheduleResult:
+    applied: bool
+    conflicts: list[RescheduleConflict]
+
+
 # ---------------------------------------------------------------------------
 # Store
 # ---------------------------------------------------------------------------
@@ -249,6 +362,7 @@ class TileStore:
         self._prewarm_script = client.register_script(PREWARM_LUA)
         self._write_script = client.register_script(WRITE_LUA)
         self._invalidate_script = client.register_script(INVALIDATE_LUA)
+        self._reschedule_script = client.register_script(RESCHEDULE_LUA)
 
     # -- keys ---------------------------------------------------------------
     def tile_key(self, tile_id: str) -> str:
@@ -279,6 +393,98 @@ class TileStore:
             args=[now],
         )
         return bool(_int(existed))
+
+    # -- reschedule ----------------------------------------------------------
+    def fetch_reschedule_baseline(
+        self, tile_ids: list[str]
+    ) -> dict[str, "RescheduleBaseline"]:
+        """Fresh pre-apply snapshot of each selected tile's real expiry.
+
+        The millisecond PEXPIRETIME and metadata generation captured here
+        are the exact values the atomic Lua script re-verifies, so a
+        rewrite/invalidate/reschedule/natural expiry between planning and
+        application is detected and aborts the whole batch.
+        """
+        if not tile_ids:
+            return {}
+        pipe = self.client.pipeline(transaction=False)
+        for tile_id in tile_ids:
+            pipe.pttl(self.tile_key(tile_id))
+            pipe.pexpiretime(self.tile_key(tile_id))
+            pipe.hget(self.meta_key(tile_id), "generation")
+        raw = pipe.execute()
+        baselines: dict[str, RescheduleBaseline] = {}
+        for index, tile_id in enumerate(tile_ids):
+            pttl, pexpiretime, generation = raw[index * 3 : index * 3 + 3]
+            pttl_int = _int(pttl, -2)
+            pexpire_int = _int(pexpiretime, -2)
+            baselines[tile_id] = RescheduleBaseline(
+                tile_id=tile_id,
+                has_ttl=pttl_int >= 0,
+                pexpire_ms=pexpire_int if pexpire_int >= 0 else None,
+                generation=_int(generation, 0),
+            )
+        return baselines
+
+    def apply_reschedule(
+        self,
+        assignments: list["RescheduleAssignment"],
+        baselines: dict[str, "RescheduleBaseline"],
+        *,
+        batch_id: str,
+        now_ms: int,
+    ) -> "RescheduleResult":
+        """Apply the whole plan in one atomic Lua execution.
+
+        Either every selected tile gets its new ``PEXPIREAT`` (and a bumped
+        generation), or Redis changes nothing and the conflicting tiles are
+        returned with reasons.
+        """
+        tile_ids = [item.tile_id for item in assignments]
+        tile_keys = [self.tile_key(tile_id) for tile_id in tile_ids]
+        meta_keys = [self.meta_key(tile_id) for tile_id in tile_ids]
+        args: list = [now_ms, batch_id]
+        for item in assignments:
+            baseline = baselines[item.tile_id]
+            if baseline.pexpire_ms is None:
+                raise ValueError(
+                    f"tile {item.tile_id} has no TTL; cannot reschedule"
+                )
+            args.extend(
+                [
+                    baseline.generation,
+                    baseline.pexpire_ms,
+                    int(item.new_expires_at) * 1000,
+                ]
+            )
+        raw = self._reschedule_script(keys=tile_keys + meta_keys, args=args)
+        status = _text(raw[0]) if raw else "error"
+        if status == "ok":
+            return RescheduleResult(applied=True, conflicts=[])
+        conflicts: list[RescheduleConflict] = []
+        count = _int(raw[1]) if len(raw) > 1 else 0
+        for index in range(count):
+            offset = 2 + index * 3
+            key_text = _text(raw[offset]) or ""
+            reason = _text(raw[offset + 1]) or "unknown"
+            actual_ms = _int(raw[offset + 2], 0) or None
+            tile_id = (
+                key_text[len(self.tile_key_prefix) :]
+                if key_text.startswith(self.tile_key_prefix)
+                else key_text
+            )
+            conflicts.append(
+                RescheduleConflict(
+                    tile_id=tile_id,
+                    reason=reason,
+                    reason_label=RESCHEDULE_CONFLICT_LABELS.get(reason, reason),
+                    actual_expires_at=(
+                        actual_ms // 1000 if reason == "expiry_changed" and actual_ms
+                        else None
+                    ),
+                )
+            )
+        return RescheduleResult(applied=False, conflicts=conflicts)
 
     # -- inspection ---------------------------------------------------------
     def inspect_tile(self, tile_id: str, now: int) -> TileState:

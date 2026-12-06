@@ -29,6 +29,7 @@ from flask import (
 )
 
 from .prewarm import RunAlreadyActive, start_background_prewarm
+from .reschedule import RescheduleError, parse_form, run_reschedule
 
 bp = Blueprint("panel", __name__)
 
@@ -223,6 +224,49 @@ def invalidate_tile(tile_id: str):
     else:
         flash(f"{tile_id}: 原未缓存，已标记失效；后续预热不会回写旧路径", "warn")
     return redirect(_tile_anchor(tile_id))
+
+
+@bp.post("/reschedule")
+def reschedule_expiries():
+    """Spread selected tiles' expiries earlier under a per-minute cap."""
+    store = _store()
+    snapshot = _snapshot()
+    now = _now()
+    now_ms = now * 1000
+    form = request.form
+    selected = form.getlist("tile_ids")
+    try:
+        per_minute_cap, max_advance_minutes = _parse_reschedule_form(form)
+    except RescheduleError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for("panel.index") + "#reschedule")
+
+    try:
+        outcome = run_reschedule(
+            store,
+            snapshot,
+            selected,
+            per_minute_cap=per_minute_cap,
+            max_advance_minutes=max_advance_minutes,
+            now=now,
+            now_ms=now_ms,
+        )
+    except redis_lib.RedisError as exc:
+        flash(f"调期失败，Redis 不可用: {exc}", "danger")
+        return redirect(url_for("panel.index") + "#reschedule")
+
+    if outcome.failure == "invalid_input":
+        flash(outcome.message, "danger")
+        return redirect(url_for("panel.index") + "#reschedule")
+    return render_template("reschedule_result.html", outcome=outcome, now=now)
+
+
+def _parse_reschedule_form(form):
+    return parse_form(
+        form.getlist("tile_ids"),
+        form.get("per_minute_cap", ""),
+        form.get("max_advance_minutes", ""),
+    )
 
 
 @bp.get("/tiles/<path:tile_id>/status")

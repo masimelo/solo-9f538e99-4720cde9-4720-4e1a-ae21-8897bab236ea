@@ -219,3 +219,29 @@ details.actions[open] summary { margin-bottom: 6px; }
 
 .run-list td { vertical-align: middle; }
 .nowrap { white-space: nowrap; }
+
+.reschedule-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.rs-field { display: flex; flex-direction: column; gap: 5px; }
+.rs-field span { color: var(--muted); font-size: 12px; }
+.rs-field input {
+  width: 190px;
+  background: #10141a;
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.rs-field input:focus { outline: none; border-color: var(--accent); }
+.tile-check { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.tile-check:disabled { cursor: not-allowed; opacity: .35; }
+.detail { color: var(--muted); font-size: 12px; }
+.detail.changed { color: var(--warn); }
