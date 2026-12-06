@@ -1,0 +1,28 @@
+{
+  "snapshot_id": "old-node-20261205T2200Z",
+  "snapshot_at": "2026-12-05T22:00:00Z",
+  "source_cluster": "tiles-redis-01 (旧节点, 下线换机)",
+  "note": "换机前导出的瓦片缓存快照。original_expiry 为旧库上该键的原始到期时刻（UTC）。",
+  "tiles": [
+    {"tile_id": "10/1023/512", "source_path": "/tiles/v2/10/1023/512.png", "original_expiry": "2026-12-05T23:30:00Z"},
+    {"tile_id": "10/1023/513", "source_path": "/tiles/v2/10/1023/513.png", "original_expiry": "2026-12-06T02:15:00Z"},
+    {"tile_id": "11/2046/1024", "source_path": "/tiles/v2/11/2046/1024.png", "original_expiry": "2026-12-06T08:00:00Z"},
+    {"tile_id": "11/2046/1025", "source_path": "/tiles/v2/11/2046/1025.png", "original_expiry": "2026-12-06T14:20:00Z"},
+    {"tile_id": "11/2047/1024", "source_path": "/tiles/v2/11/2047/1024.png", "original_expiry": "2026-12-07T01:00:00Z"},
+    {"tile_id": "12/4092/2048", "source_path": "/tiles/v2/12/4092/2048.png", "original_expiry": "2026-12-06T03:40:00Z"},
+    {"tile_id": "12/4092/2049", "source_path": "/tiles/v2/12/4092/2049.png", "original_expiry": "2026-12-06T09:30:00Z"},
+    {"tile_id": "12/4093/2048", "source_path": "/tiles/v2/12/4093/2048.png", "original_expiry": "2026-12-06T21:10:00Z"},
+    {"tile_id": "12/4093/2049", "source_path": "/tiles/v2/12/4093/2049.png", "original_expiry": "2026-12-08T00:00:00Z"},
+    {"tile_id": "13/8184/4096", "source_path": "/tiles/v3/13/8184/4096.webp", "original_expiry": "2026-12-06T04:05:00Z"},
+    {"tile_id": "13/8184/4097", "source_path": "/tiles/v3/13/8184/4097.webp", "original_expiry": "2026-12-06T10:45:00Z"},
+    {"tile_id": "13/8185/4096", "source_path": "/tiles/v3/13/8185/4096.webp", "original_expiry": "2026-12-07T12:00:00Z"},
+    {"tile_id": "13/8185/4097", "source_path": "/tiles/v3/13/8185/4097.webp", "original_expiry": "2026-12-09T00:00:00Z"},
+    {"tile_id": "14/16368/8192", "source_path": "/tiles/v3/14/16368/8192.webp", "original_expiry": "2026-12-06T05:25:00Z"},
+    {"tile_id": "14/16368/8193", "source_path": "/tiles/v3/14/16368/8193.webp", "original_expiry": "2026-12-06T16:00:00Z"},
+    {"tile_id": "14/16369/8192", "source_path": "/tiles/v3/14/16369/8192.webp", "original_expiry": "2026-12-10T00:00:00Z"},
+    {"tile_id": "14/16369/8193", "source_path": "/tiles/v3/14/16369/8193.webp", "original_expiry": "2026-12-12T00:00:00Z"},
+    {"tile_id": "15/32736/16384", "source_path": "/tiles/v3/15/32736/16384.webp", "original_expiry": "2026-12-06T07:10:00Z"},
+    {"tile_id": "15/32737/16384", "source_path": "/tiles/v3/15/32737/16384.webp", "original_expiry": "2026-12-11T00:00:00Z"},
+    {"tile_id": "15/32737/16385", "source_path": "/tiles/v3/15/32737/16385.webp", "original_expiry": "2026-12-14T00:00:00Z"}
+  ]
+}

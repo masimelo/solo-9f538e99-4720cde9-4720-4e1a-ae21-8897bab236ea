@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}瓦片面板 · 缓存预热{% endblock %}
+{% block content %}
+<h1>瓦片面板</h1>
+<div class="sub">旧节点快照只读载入；预热只补“尚未到期且当前未命中”的缺项，写入时沿用原到期时刻。</div>
+
+{% if redis_error %}
+  <div class="error-box" style="margin-top:16px">{{ redis_error }}</div>
+{% endif %}
+
+<section class="panel" style="margin-top:18px">
+  <h2>内置快照</h2>
+  <div class="snapshot-meta">
+    <div class="meta-item"><label>快照编号</label><div class="v">{{ snapshot.snapshot_id }}</div></div>
+    <div class="meta-item"><label>快照时刻 (UTC)</label><div class="v">{{ snapshot.snapshot_at_iso }}</div></div>
+    <div class="meta-item"><label>来源</label><div class="v">{{ snapshot.source_cluster or '—' }}</div></div>
+    <div class="meta-item"><label>瓦片条目</label><div class="v">{{ snapshot.tiles|length }}</div></div>
+  </div>
+
+  <div class="summary">
+    <span class="chip">总计 <strong>{{ summary.total }}</strong></span>
+    <span class="chip ok">新库已缓存 <strong>{{ summary.cached }}</strong></span>
+    <span class="chip">未到期缺项 <strong>{{ summary.active }}</strong></span>
+    <span class="chip warn">快照中已过期 <strong>{{ summary.expired }}</strong></span>
+  </div>
+
+  <div class="prewarm-box">
+    <form method="post" action="{{ url_for('panel.start_prewarm') }}">
+      <button class="btn primary" type="submit" {% if lock_holder %}disabled{% endif %}>
+        {% if lock_holder %}预热进行中…{% else %}开始预热（或重试）{% endif %}
+      </button>
+    </form>
+    <span class="small-muted">
+      可重复执行：已恢复的瓦片显示“已存在”；快照后更新/失效的瓦片一律跳过。
+    </span>
+    {% if lock_holder %}
+      <a href="{{ url_for('panel.run_detail', run_id=lock_holder) }}">查看进行中的任务 →</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>瓦片明细</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>瓦片编号</th>
+        <th>源站路径（快照）</th>
+        <th>原到期时刻</th>
+        <th>新库状态</th>
+        <th>当前值 / 剩余 TTL</th>
+        <th>最近操作</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        {% set tile = row.tile %}
+        {% set state = row.state %}
+        <tr id="tile-{{ tile.tile_id }}">
+          <td class="tile-id">{{ tile.tile_id }}</td>
+          <td class="path">{{ tile.source_path }}</td>
+          <td class="ttl">{{ tile.original_expiry_iso }}
+            {% if tile.original_expiry <= now %}<div class="small-muted">已过期</div>{% endif %}
+          </td>
+          <td>
+            {% if state %}
+              <span class="badge {{ state.state_class }}">{{ state.state_label }}</span>
+              {% if state.touched %}
+                <div class="small-muted">快照后已操作，禁止回写旧路径</div>
+              {% endif %}
+            {% elif redis_error %}
+              <span class="badge danger">不可用</span>
+            {% else %}
+              <span class="badge muted">—</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if state and state.cached %}
+              <div class="path">{{ state.path }}</div>
+              <div class="small-muted ttl">剩余 {{ state.ttl|ttl }} · 到期 {{ state.expires_at|utc }}</div>
+              {% if state.prewarmed %}<div class="small-muted">来自快照预热</div>{% endif %}
+            {% else %}
+              <div class="path missing">未缓存</div>
+            {% endif %}
+          </td>
+          <td class="nowrap">
+            {% if state and state.last_action %}
+              <span class="small-muted">{{ last_action_label(state.last_action) }}</span>
+              <div class="small-muted">{{ state.last_action_at|age }}</div>
+            {% else %}
+              <span class="small-muted">—</span>
+            {% endif %}
+          </td>
+          <td>
+            <details class="actions">
+              <summary>写入新版路径</summary>
+              <form class="inline-form" method="post"
+                    action="{{ url_for('panel.write_tile', tile_id=tile.tile_id) }}">
+                <input name="path" placeholder="/tiles/v4/{{ tile.tile_id }}.webp" required>
+                <input name="ttl_seconds" type="number" min="1" placeholder="{{ default_ttl }}">
+                <button class="btn small" type="submit">写入</button>
+              </form>
+            </details>
+            <form class="inline-form" method="post" style="margin-top:6px"
+                  action="{{ url_for('panel.invalidate_tile', tile_id=tile.tile_id) }}">
+              <button class="btn small danger" type="submit">失效此瓦片</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if latest_run %}
+<section class="panel">
+  <h2>最近一次预热</h2>
+  <div class="small-muted">
+    <a href="{{ url_for('panel.run_detail', run_id=latest_run.run_id) }}">{{ latest_run.run_id }}</a>
+    · {{ latest_run.status_label }}
+    · {{ latest_run.started_at_iso }}
+  </div>
+  <div class="counts" style="margin-top:12px">
+    <span class="count-pill">处理 <strong>{{ latest_run.processed }}</strong>/{{ latest_run.total }}</span>
+    <span class="count-pill ok">恢复 <strong>{{ latest_run.recovered }}</strong></span>
+    <span class="count-pill">已存在 <strong>{{ latest_run.present }}</strong></span>
+    <span class="count-pill warn">快照后操作跳过 <strong>{{ latest_run.touched }}</strong></span>
+    <span class="count-pill">已过期跳过 <strong>{{ latest_run.expired }}</strong></span>
+    <span class="count-pill {% if latest_run.errors %}danger{% endif %}">失败 <strong>{{ latest_run.errors }}</strong></span>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

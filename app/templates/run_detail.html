@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}{{ run.run_id }} · 预热记录{% endblock %}
+{% block content %}
+<h1>预热任务 <span class="tile-id">{{ run.run_id }}</span></h1>
+
+{% if run.stale %}
+  <div class="status-banner" style="margin:14px 0">
+    该任务已无心跳（可能预热中断 / 进程重启 / 回包丢失）。可直接回到
+    <a href="{{ url_for('panel.index') }}">瓦片面板</a> 用同一份内置快照重试；
+    已完成的项目会显示“已存在”，快照后更新/失效的项目继续跳过。
+  </div>
+{% elif run.status == 'running' %}
+  <div class="status-banner" style="margin:14px 0; border-left-color: var(--accent); background: rgba(106,169,255,.08); color:#bcd6ff">
+    任务正在运行，本页 {{ 3 }} 秒自动刷新。
+  </div>
+{% endif %}
+
+<section class="panel">
+  <div class="snapshot-meta">
+    <div class="meta-item"><label>状态</label><div class="v"><span class="badge {{ run.status_class }}">{{ run.status_label }}</span></div></div>
+    <div class="meta-item"><label>快照编号</label><div class="v">{{ run.snapshot_id }}</div></div>
+    <div class="meta-item"><label>开始 (UTC)</label><div class="v">{{ run.started_at_iso }}</div></div>
+    <div class="meta-item"><label>结束 (UTC)</label><div class="v">{{ run.finished_at|utc }}</div></div>
+    <div class="meta-item"><label>最近心跳</label><div class="v">{{ run.heartbeat_at|age }}</div></div>
+  </div>
+
+  {% if run.total %}
+    {% set pct = (run.processed * 100 / run.total) | round(0, 'floor') | int %}
+    <div class="progress"><span style="width: {{ pct }}%"></span></div>
+    <div class="small-muted" style="margin-top:6px">已处理 {{ run.processed }} / {{ run.total }}（{{ pct }}%）</div>
+  {% endif %}
+
+  <div class="counts">
+    <span class="count-pill ok">恢复 <strong>{{ run.recovered }}</strong></span>
+    <span class="count-pill">已存在跳过 <strong>{{ run.present }}</strong></span>
+    <span class="count-pill warn">快照后操作跳过 <strong>{{ run.touched }}</strong></span>
+    <span class="count-pill">已过期跳过 <strong>{{ run.expired }}</strong></span>
+    <span class="count-pill {% if run.errors %}danger{% endif %}">失败 <strong>{{ run.errors }}</strong></span>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>逐项结果</h2>
+  {% if rows %}
+  <table>
+    <thead>
+      <tr>
+        <th style="width:48px">#</th>
+        <th>瓦片编号</th>
+        <th>源站路径（快照）</th>
+        <th>原到期时刻</th>
+        <th>结果</th>
+        <th>说明 / 跳过原因</th>
+        <th>判定时刻</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        {% set item = row.item %}
+        <tr class="result-row">
+          <td class="ttl">{{ item.seq + 1 }}</td>
+          <td class="tile-id">
+            <a href="{{ url_for('panel.index') }}#tile-{{ item.tile_id }}">{{ item.tile_id }}</a>
+          </td>
+          <td class="path">{{ item.source_path }}</td>
+          <td class="ttl">{{ item.original_expiry_iso }}</td>
+          <td><span class="badge {{ item.status_class }}">{{ item.status_label }}</span></td>
+          <td class="detail {% if item.status == 'touched_after_snapshot' %}changed{% endif %}">
+            {{ item.detail }}
+            {% if item.existing_path and item.existing_path != item.source_path %}
+              <div class="path" style="margin-top:4px">{{ item.existing_path }}</div>
+            {% endif %}
+          </td>
+          <td class="ttl small-muted">{{ item.at_iso }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">
+      尚无逐项结果。{% if run.status == 'running' %}任务刚开始，稍候刷新。{% else %}该任务可能尚未写入任何条目。{% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+{% if run.status == 'running' and not run.stale %}
+<script>
+  setTimeout(function () { window.location.reload(); }, 3000);
+</script>
+{% endif %}
+{% endblock %}

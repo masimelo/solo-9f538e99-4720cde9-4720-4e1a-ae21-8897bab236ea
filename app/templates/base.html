@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}瓦片缓存预热{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">▦</span>
+      <span>地图瓦片缓存预热</span>
+    </div>
+    <nav>
+      <a href="{{ url_for('panel.index') }}" class="{{ 'active' if request.endpoint == 'panel.index' }}">瓦片面板</a>
+      <a href="{{ url_for('panel.runs') }}" class="{{ 'active' if request.endpoint in ('panel.runs', 'panel.run_detail') }}">预热记录</a>
+    </nav>
+  </header>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="flashes">
+        {% for category, message in messages %}
+          <div class="flash {{ category }}">{{ message }}</div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="foot">
+    只读快照 · 预热仅补未到期缺项并沿用原到期时刻 · 快照后更新/失效的瓦片永不回写旧路径
+  </footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

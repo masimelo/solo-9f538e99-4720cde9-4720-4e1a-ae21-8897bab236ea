@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}预热记录{% endblock %}
+{% block content %}
+<h1>预热记录</h1>
+<div class="sub">记录保存在 Redis，网页重启或回包丢失后仍可查看逐项恢复/跳过原因。</div>
+
+{% if error %}<div class="error-box" style="margin-top:16px">{{ error }}</div>{% endif %}
+
+<section class="panel" style="margin-top:18px">
+  {% if runs %}
+  <table class="run-list">
+    <thead>
+      <tr>
+        <th>任务</th>
+        <th>状态</th>
+        <th>快照</th>
+        <th>开始 (UTC)</th>
+        <th>已处理</th>
+        <th>恢复</th>
+        <th>跳过</th>
+        <th>失败</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for run in runs %}
+      <tr>
+        <td class="tile-id">{{ run.run_id }}</td>
+        <td><span class="badge {{ run.status_class }}">{{ run.status_label }}</span>
+          {% if run.stale %}<div class="small-muted">无心跳</div>{% endif %}
+        </td>
+        <td class="small-muted">{{ run.snapshot_id }}</td>
+        <td class="ttl">{{ run.started_at_iso }}</td>
+        <td class="ttl">{{ run.processed }}/{{ run.total }}</td>
+        <td class="ttl">{{ run.recovered }}</td>
+        <td class="ttl">{{ run.skipped }}</td>
+        <td class="ttl">{{ run.errors }}</td>
+        <td><a href="{{ url_for('panel.run_detail', run_id=run.run_id) }}">详情 →</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">还没有预热记录。回到 <a href="{{ url_for('panel.index') }}">瓦片面板</a> 启动一次。</div>
+  {% endif %}
+</section>
+{% endblock %}

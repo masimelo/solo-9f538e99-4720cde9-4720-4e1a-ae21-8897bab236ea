@@ -1,0 +1,30 @@
+services:
+  redis:
+    image: redis:7.2-alpine
+    # Tile cache only: no RDB/AOF. Restarting Redis empties the new cache;
+    # the bundled snapshot is still the recovery source, so just re-run prewarm.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  web:
+    build: .
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      # Override with your own value in a real deployment.
+      SECRET_KEY: change-me
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
